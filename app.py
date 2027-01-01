@@ -1,4 +1,4 @@
-import os, json, time, urllib.request, re
+import os, json, time, urllib.request, re, xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 cache={}
@@ -6,15 +6,30 @@ class App(BaseHTTPRequestHandler):
  def do_GET(self):
   p=urlparse(self.path)
   if p.path=='/healthz': return self.send(200,'text/plain','ok')
-  if p.path=='/api/history':
+  if p.path=='/api/news':
    s=parse_qs(p.query).get('symbol',['SPY'])[0].upper()
    if not re.fullmatch(r'[A-Z][A-Z0-9.-]{0,9}',s): return self.send(400,'application/json','{"error":"Invalid symbol"}')
    try:
-    if s not in cache or time.time()-cache[s][0]>300:
-     req=urllib.request.Request('https://query1.finance.yahoo.com/v8/finance/chart/'+s+'?range=2y&interval=1d',headers={'User-Agent':'Mozilla/5.0'})
+    k='news:'+s
+    if k not in cache or time.time()-cache[k][0]>900:
+     req=urllib.request.Request('https://feeds.finance.yahoo.com/rss/2.0/headline?s='+s+'&region=US&lang=en-US',headers={'User-Agent':'Mozilla/5.0'})
+     with urllib.request.urlopen(req,timeout=12) as f: root=ET.fromstring(f.read(1000000))
+     items=[{'title':x.findtext('title'),'url':x.findtext('link'),'date':x.findtext('pubDate')} for x in root.findall('./channel/item')[:12]]
+     cache[k]=(time.time(),json.dumps({'items':items,'source':'Yahoo Finance RSS'}))
+    return self.send(200,'application/json',cache[k][1])
+   except Exception: return self.send(503,'application/json','{"error":"News unavailable"}')
+  if p.path=='/api/history':
+   s=parse_qs(p.query).get('symbol',['SPY'])[0].upper()
+   if not re.fullmatch(r'[A-Z][A-Z0-9.-]{0,9}',s): return self.send(400,'application/json','{"error":"Invalid symbol"}')
+   interval=parse_qs(p.query).get('interval',['1d'])[0]
+   if interval not in ('1d','5m'): return self.send(400,'application/json','{"error":"Invalid interval"}')
+   k=s+':'+interval
+   try:
+    if k not in cache or time.time()-cache[k][0]>(60 if interval=='5m' else 300):
+     req=urllib.request.Request('https://query1.finance.yahoo.com/v8/finance/chart/'+s+'?range='+('5d' if interval=='5m' else '2y')+'&interval='+interval,headers={'User-Agent':'Mozilla/5.0'})
      with urllib.request.urlopen(req,timeout=15) as f: d=json.load(f)['chart']['result'][0]
      q=d['indicators']['quote'][0]; rows=[{'t':t,'o':o,'h':h,'l':l,'c':c} for t,o,h,l,c in zip(d['timestamp'],q['open'],q['high'],q['low'],q['close']) if None not in (o,h,l,c)]
-     cache[s]=(time.time(),json.dumps({'symbol':s,'rows':rows,'source':'Yahoo Finance','interval':'1d'}))
+     cache[k]=(time.time(),json.dumps({'symbol':s,'rows':rows,'source':'Yahoo Finance','interval':interval}))
     return self.send(200,'application/json',cache[s][1])
    except Exception: return self.send(503,'application/json','{"error":"Market data unavailable"}')
   if p.path=='/': 
