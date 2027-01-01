@@ -1,4 +1,4 @@
-import os, json, time, urllib.request, re, xml.etree.ElementTree as ET
+import os, json, time, urllib.request, re, csv, io, xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 cache={}
@@ -6,6 +6,24 @@ class App(BaseHTTPRequestHandler):
  def do_GET(self):
   p=urlparse(self.path)
   if p.path=='/healthz': return self.send(200,'text/plain','ok')
+  if p.path=='/api/universe':
+   try:
+    k='universe'
+    if k not in cache or time.time()-cache[k][0]>86400:
+     symbols={}
+     for filename,field in [('nasdaqlisted.txt','Symbol'),('otherlisted.txt','ACT Symbol')]:
+      req=urllib.request.Request('https://www.nasdaqtrader.com/dynamic/SymDir/'+filename,headers={'User-Agent':'Mozilla/5.0'})
+      with urllib.request.urlopen(req,timeout=20) as f: raw=f.read(5000000).decode('utf-8-sig')
+      for row in csv.DictReader(io.StringIO(raw),delimiter='|'):
+       s=(row.get(field) or '').replace('.','-')
+       if row.get('Test Issue')=='N' and re.fullmatch(r'[A-Z][A-Z0-9-]{0,9}',s):
+        symbols[s]={'symbol':s,'name':row.get('Security Name',''),'etf':row.get('ETF')=='Y'}
+     if not symbols: raise ValueError('Empty directory')
+     cache[k]=(time.time(),json.dumps({'items':list(symbols.values()),'count':len(symbols),'source':'Nasdaq Trader symbol directories'}))
+    return self.send(200,'application/json',cache[k][1])
+   except Exception as exc:
+    print('universe failure',repr(exc),flush=True)
+    return self.send(503,'application/json','{"error":"Symbol directory unavailable"}')
   if p.path=='/api/news':
    s=parse_qs(p.query).get('symbol',['SPY'])[0].upper()
    if not re.fullmatch(r'[A-Z][A-Z0-9.-]{0,9}',s): return self.send(400,'application/json','{"error":"Invalid symbol"}')
