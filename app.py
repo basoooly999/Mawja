@@ -1,6 +1,7 @@
 import os, json, time, urllib.request, re, csv, io, xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
+import engine
 cache={}
 class App(BaseHTTPRequestHandler):
  def do_GET(self):
@@ -41,21 +42,34 @@ class App(BaseHTTPRequestHandler):
    if not re.fullmatch(r'[A-Z][A-Z0-9.-]{0,9}',s): return self.send(400,'application/json','{"error":"Invalid symbol"}')
    interval=parse_qs(p.query).get('interval',['1d'])[0]
    if interval not in ('1d','5m'): return self.send(400,'application/json','{"error":"Invalid interval"}')
-   k=s+':'+interval
    try:
-    if k not in cache or time.time()-cache[k][0]>(60 if interval=='5m' else 300):
-     req=urllib.request.Request('https://query1.finance.yahoo.com/v8/finance/chart/'+s+'?range='+('5d' if interval=='5m' else '2y')+'&interval='+interval,headers={'User-Agent':'Mozilla/5.0'})
-     with urllib.request.urlopen(req,timeout=15) as f: d=json.load(f)['chart']['result'][0]
-     q=d['indicators']['quote'][0]; rows=[{'t':t,'o':o,'h':h,'l':l,'c':c} for t,o,h,l,c in zip(d['timestamp'],q['open'],q['high'],q['low'],q['close']) if None not in (o,h,l,c)]
-     cache[k]=(time.time(),json.dumps({'symbol':s,'rows':rows,'source':'Yahoo Finance','interval':interval}))
-    return self.send(200,'application/json',cache[k][1])
+    return self.send(200,'application/json',json.dumps(engine.history(s,interval)))
    except Exception as exc:
     print('history failure',s,interval,repr(exc),flush=True)
     return self.send(503,'application/json','{"error":"Market data unavailable"}')
+  if p.path=='/api/scan':
+   return self.send(200,'application/json',json.dumps(engine.snapshot()))
   if p.path=='/': 
    with open('index.html',encoding='utf-8') as f: return self.send(200,'text/html; charset=utf-8',f.read())
   self.send(404,'text/plain','Not found')
+ def do_POST(self):
+  p=urlparse(self.path)
+  try:
+   if p.path=='/api/scan/start':
+    size=int(self.headers.get('Content-Length','0'))
+    if not 0<size<=180000: return self.send(400,'application/json','{"error":"Invalid request size"}')
+    data=json.loads(self.rfile.read(size))
+    symbols=data.get('symbols')
+    if not isinstance(symbols,list) or len(symbols)>10000 or not all(isinstance(s,str) for s in symbols): raise ValueError('Invalid symbols')
+    started=engine.start(symbols)
+    return self.send(202 if started else 409,'application/json',json.dumps(engine.snapshot()))
+   if p.path=='/api/scan/stop':
+    engine.CANCEL.set()
+    return self.send(200,'application/json','{"ok":true}')
+   return self.send(404,'application/json','{"error":"Not found"}')
+  except (ValueError,TypeError,AttributeError):
+   return self.send(400,'application/json','{"error":"Invalid scan request"}')
  def send(self,status,kind,body):
-  self.send_response(status); self.send_header('Content-Type',kind); self.end_headers(); self.wfile.write(body.encode())
+  self.send_response(status); self.send_header('Content-Type',kind); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(body.encode())
 if __name__=='__main__':
  ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT',8000))),App).serve_forever()
