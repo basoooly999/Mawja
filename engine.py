@@ -1,4 +1,5 @@
 import sqlite3, threading, time, json, math, urllib.request, urllib.error, re, os
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 
 DB=os.environ.get('MAWJA_DB','market.sqlite3')
@@ -13,12 +14,13 @@ def connect():
  db.execute('CREATE TABLE IF NOT EXISTS history (symbol TEXT, interval TEXT, fetched REAL, payload TEXT, PRIMARY KEY(symbol,interval))')
  return db
 def cached(s,interval):
- with connect() as db:
+ with closing(connect()) as db:
   row=db.execute('SELECT fetched,payload FROM history WHERE symbol=? AND interval=?',(s,interval)).fetchone()
  return (row[0],json.loads(row[1])) if row else (0,None)
 def store(s,interval,data):
- with connect() as db:
-  db.execute('INSERT OR REPLACE INTO history VALUES (?,?,?,?)',(s,interval,time.time(),json.dumps(data,separators=(',',':'))))
+ with closing(connect()) as db:
+  with db:
+   db.execute('INSERT OR REPLACE INTO history VALUES (?,?,?,?)',(s,interval,time.time(),json.dumps(data,separators=(',',':'))))
 def request(url):
  global NEXT,BLOCKED
  with GATE:
@@ -70,7 +72,7 @@ def analyze(data):
   x0,x1,x2,x3,x4,x5=[v for v,t in z[-6:]]
   wave=z[-6][1]==-1 and x2>x0 and x3>x1 and x4>x1 and x5>x3 and x3-x2>=min(x1-x0,x5-x4)
  score=25*(p>m20)+25*(m20>m50)+20*(45<=rsi<=70)+30*wave
- return dict(s=data['symbol'],p=p,score=score,rsi=round(rsi,1),wave=wave,t=data['rows'][-1]['t'],stale=data.get('stale',False))
+ return dict(s=data['symbol'],p=p,score=score,rsi=round(rsi,1),wave=wave,t=data['rows'][-1]['t'],stale=data.get('stale',False),sma20=round(m20,4),sma50=round(m50,4))
 def snapshot():
  with LOCK:return dict(STATE,results=list(STATE['results']))
 def start(symbols):
