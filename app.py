@@ -30,11 +30,14 @@ class App(BaseHTTPRequestHandler):
      with urllib.request.urlopen(req,timeout=15) as f: d=json.load(f)['chart']['result'][0]
      q=d['indicators']['quote'][0]; rows=[{'t':t,'o':o,'h':h,'l':l,'c':c} for t,o,h,l,c in zip(d['timestamp'],q['open'],q['high'],q['low'],q['close']) if None not in (o,h,l,c)]
      cache[k]=(time.time(),json.dumps({'symbol':s,'rows':rows,'source':'Yahoo Finance','interval':interval}))
-    return self.send(200,'application/json',cache[s][1])
-   except Exception: return self.send(503,'application/json','{"error":"Market data unavailable"}')
+    return self.send(200,'application/json',cache[k][1])
+   except Exception as exc:
+    print('history failure',s,interval,repr(exc),flush=True)
+    return self.send(503,'application/json','{"error":"Market data unavailable"}')
   if p.path=='/': 
    with open('index.html',encoding='utf-8') as f: return self.send(200,'text/html; charset=utf-8',f.read())
   self.send(404,'text/plain','Not found')
  def send(self,status,kind,body):
   self.send_response(status); self.send_header('Content-Type',kind); self.end_headers(); self.wfile.write(body.encode())
-ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT',8000))),App).serve_forever()
+if __name__=='__main__':
+ ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT',8000))),App).serve_forever()
