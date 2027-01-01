@@ -52,6 +52,9 @@ class App(BaseHTTPRequestHandler):
   if p.path=='/': 
    with open('index.html',encoding='utf-8') as f: return self.send(200,'text/html; charset=utf-8',f.read())
   self.send(404,'text/plain','Not found')
+ def do_HEAD(self):
+  self.send_response(200 if urlparse(self.path).path in ('/','/healthz') else 404)
+  self.end_headers()
  def do_POST(self):
   p=urlparse(self.path)
   try:
@@ -72,4 +75,9 @@ class App(BaseHTTPRequestHandler):
  def send(self,status,kind,body):
   self.send_response(status); self.send_header('Content-Type',kind); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(body.encode())
 if __name__=='__main__':
+ import unittest
+ suite=unittest.defaultTestLoader.loadTestsFromName('test_app')
+ result=unittest.TextTestRunner(verbosity=2).run(suite)
+ if not result.wasSuccessful(): raise SystemExit(1)
+ print('MAWJA regression checks passed',flush=True)
  ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT',8000))),App).serve_forever()
